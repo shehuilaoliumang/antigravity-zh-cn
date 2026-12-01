@@ -166,3 +166,140 @@ export async function runReapplyCycle(options) {
   log('applied');
   return result;
 }
+
+
+function slash(p) {
+  return String(p || '').replace(/\//g, '\\').toLowerCase();
+}
+
+export function isAntigravityAppProcess(proc) {
+  const name = String(proc && proc.name ? proc.name : '').toLowerCase();
+  return name === 'antigravity' || name === 'antigravity.exe';
+}
+
+export function isAntigravityUpdaterProcess(proc, appDir) {
+  const name = String(proc && proc.name ? proc.name : '').toLowerCase();
+  if (isAntigravityAppProcess(proc)) return false;
+  const exe = slash(proc && (proc.executablePath || proc.path));
+  const cmd = slash(proc && proc.commandLine);
+  const hay = (exe + ' ' + cmd).trim();
+  if (hay.includes('antigravity-zh-cn')) return false;
+  const root = slash(appDir).replace(/\\+$/, '');
+  const related = Boolean(
+    (root && hay.includes(root)) ||
+    hay.includes('\\programs\\antigravity') ||
+    hay.includes('antigravity setup') ||
+    hay.includes('antigravity-setup') ||
+    hay.includes('antigravity installer') ||
+    hay.includes('\\antigravity\\update.exe') ||
+    hay.includes('\\antigravity\\unins')
+  );
+  if (/^unins\d+(\.exe)?$/.test(name) && related) return true;
+  if (name === 'update.exe' && related) return true;
+  if (name === 'squirrel.exe' && related) return true;
+  if (/antigravity[\s\-_]*setup(\.exe)?$/.test(name)) return true;
+  if (/antigravity[\s\-_]*updater?(\.exe)?$/.test(name)) return true;
+  if (/antigravity[\s\-_]*installer(\.exe)?$/.test(name)) return true;
+  if (related && /setup|installer|update/.test(name) && /antigravity/.test(name + ' ' + hay)) return true;
+  if (related && /^(_?unins|un_a|install-ia|elevated)/.test(name)) return true;
+  return false;
+}
+
+export function shouldWaitForCleanQuit({ running = false, updaterRunning = false } = {}) {
+  return !!(running || updaterRunning);
+}
+
+/**
+ * Logon-only helper. Never watches directories.
+ * If the app / official updater is already running at start, wait by
+ * process poll only, then apply if needed, then exit.
+ * If they are already gone at start, check once and exit (do not stay
+ * resident for a later mid-day launch).
+ */
+export async function runLogonHelper(options) {
+  const {
+    inspect,
+    isRunning,
+    isUpdater = () => false,
+    apply,
+    sleep = async () => {},
+    now = () => Date.now(),
+    maxWaitMs = 8 * 60 * 60 * 1000,
+    pollMs = 2000,
+    settlePolls = 2,
+    dryRun = false,
+    log = () => {},
+    shouldStop = () => false,
+  } = options;
+
+  const busy = () => !!(isRunning && isRunning()) || !!(isUpdater && isUpdater());
+  const startedBusy = busy();
+  const result = {
+    startedBusy,
+    waited: false,
+    applied: false,
+    timedOut: false,
+    report: null,
+    plan: null,
+  };
+
+  if (startedBusy) {
+    log('waiting-for-clean-quit');
+    result.waited = true;
+    const deadline = now() + maxWaitMs;
+    let idleHits = 0;
+    while (!shouldStop()) {
+      if (!busy()) {
+        idleHits += 1;
+        if (idleHits >= settlePolls) break;
+      } else {
+        idleHits = 0;
+      }
+      if (now() >= deadline) {
+        result.timedOut = true;
+        log('wait-timeout');
+        return result;
+      }
+      await sleep(pollMs);
+    }
+    if (shouldStop()) {
+      log('logon-stop');
+      return result;
+    }
+    log('process-exited');
+  }
+
+  if (busy()) {
+    log('busy-after-check; not writing');
+    result.report = inspect();
+    result.plan = planReapply(result.report, { running: true, dryRun });
+    return result;
+  }
+
+  const report = inspect();
+  const plan = planReapply(report, { running: busy(), dryRun });
+  result.report = report;
+  result.plan = plan;
+
+  if (plan.action === 'noop' || plan.action === 'blocked' || plan.action === 'would-wait' || plan.action === 'would-apply') {
+    log(plan.action + (plan.reason ? ':' + plan.reason : ''));
+    return result;
+  }
+  if (plan.action === 'wait-then-apply') {
+    log('became-busy; not writing');
+    return result;
+  }
+  if (dryRun) {
+    log('would-apply:' + plan.reason);
+    return result;
+  }
+  if (busy()) {
+    log('busy-before-apply; not writing');
+    return result;
+  }
+  log('applying:' + plan.reason);
+  result.applyResult = await Promise.resolve(apply());
+  result.applied = true;
+  log('applied');
+  return result;
+}

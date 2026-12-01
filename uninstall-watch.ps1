@@ -1,5 +1,5 @@
 ﻿# Antigravity Desktop zh-CN patch - remove the current-user scheduled task
-# and stop the hidden watcher daemon.
+# and stop the hidden logon helper.
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -20,7 +20,7 @@ if ((Test-Path -LiteralPath $Vbs) -and (Test-Path -LiteralPath $Wscript)) {
     try {
         $p = Start-Process -FilePath $Wscript -ArgumentList @('//nologo','//B',"`"$Vbs`"","--stop") -WindowStyle Hidden -PassThru -Wait
         if ($p.ExitCode -eq 0) {
-            Write-Host "已请求守护进程退出。"
+            Write-Host "已请求登录助手退出。"
         }
     } catch {
         Write-Host ("未能发送停止请求：" + $_.Exception.Message)

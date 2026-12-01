@@ -23,14 +23,14 @@ function Find-Node {
 $Mode = '--run'
 foreach ($a in $args) {
     if ($a -eq '-Detect' -or $a -eq '--detect') { $Mode = '--detect' }
-    elseif ($a -eq '-Daemon' -or $a -eq '--daemon') { $Mode = '--daemon' }
+    elseif ($a -eq '-Logon' -or $a -eq '--logon' -or $a -eq '-Daemon' -or $a -eq '--daemon') { $Mode = '--logon' }
     elseif ($a -eq '-Stop' -or $a -eq '--stop') { $Mode = '--stop' }
 }
 
 $Node = Find-Node
 $watchArgs = @('watch.mjs', $Mode)
 foreach ($a in $args) {
-    if ($a -eq '-Detect' -or $a -eq '--detect' -or $a -eq '-Daemon' -or $a -eq '--daemon' -or $a -eq '-Stop' -or $a -eq '--stop') { continue }
+    if ($a -eq '-Detect' -or $a -eq '--detect' -or $a -eq '-Logon' -or $a -eq '--logon' -or $a -eq '-Daemon' -or $a -eq '--daemon' -or $a -eq '-Stop' -or $a -eq '--stop') { continue }
     $watchArgs += $a
 }
 & $Node @watchArgs

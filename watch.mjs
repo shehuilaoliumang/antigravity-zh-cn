@@ -5,11 +5,12 @@
  *
  *   node watch.mjs --detect  [--app-dir <path>]
  *   node watch.mjs --run     [--app-dir <path>] [--dry-run]
- *   node watch.mjs --daemon  [--app-dir <path>] [--dry-run]
+ *   node watch.mjs --logon   [--app-dir <path>] [--dry-run]
  *   node watch.mjs --stop
  *
  * This tool never kills Antigravity processes and never disables official updates.
  */
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,31 +18,28 @@ import { fileURLToPath } from 'node:url';
 
 import { resolveAppDir, isAntigravityRunning, applyToApp, appRoot } from './patch.mjs';
 import { ensureUnpackedApp } from './src/asar.mjs';
-import { inspectInstall, runReapplyCycle } from './src/detect.mjs';
+import { inspectInstall, isAntigravityUpdaterProcess, runLogonHelper, runReapplyCycle } from './src/detect.mjs';
 import {
   acquireSingleton,
-  createReattachingWatch,
   requestStop,
-  runDaemon,
-  watchDirsFor,
 } from './src/watch-daemon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv) {
-  const opts = { detect: false, run: false, daemon: false, stop: false, dryRun: false, appDir: null, help: false };
+  const opts = { detect: false, run: false, logon: false, stop: false, dryRun: false, appDir: null, help: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--detect') opts.detect = true;
     else if (a === '--run') opts.run = true;
-    else if (a === '--daemon') opts.daemon = true;
+    else if (a === '--logon' || a === '--daemon') opts.logon = true;
     else if (a === '--stop') opts.stop = true;
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--app-dir') opts.appDir = argv[++i];
     else if (a === '--help' || a === '-h') opts.help = true;
     else throw new Error('未知参数：' + a);
   }
-  const modes = [opts.detect, opts.run, opts.daemon, opts.stop].filter(Boolean).length;
+  const modes = [opts.detect, opts.run, opts.logon, opts.stop].filter(Boolean).length;
   if (opts.help || modes !== 1) opts.help = true;
   return opts;
 }
@@ -53,16 +51,15 @@ function printHelp() {
     '用法：',
     '  node watch.mjs --detect  [--app-dir <path>]',
     '  node watch.mjs --run     [--app-dir <path>] [--dry-run]',
-    '  node watch.mjs --daemon  [--app-dir <path>] [--dry-run]',
+    '  node watch.mjs --logon   [--app-dir <path>] [--dry-run]',
     '  node watch.mjs --stop',
     '',
     '— --detect  只读检查版本 / 布局 / 补丁标记，不会写入安装目录。',
     '— --run     若需要重打且应用已退出，则调用与 patch.mjs --apply 相同的写入路径；',
     '            若应用仍在运行，则等待其自行退出后再写入。本工具不会结束进程。',
-    '— --daemon  登录后常驻：启动时检查一次，之后监听安装目录变化。',
-    '            会话中途更新若立刻用英文重新打开，会等到进程全部退出后再写入，',
-    '            以便下一次启动恢复中文。不会在应用运行时写入。',
-    '— --stop    请求已在运行的守护进程退出。',
+    '— --logon   登录时一次性检测：不监视安装目录。若登录时应用已退出，检查并在需要时重打后退出；',
+    '            若仍在运行，则只按进程等待完全退出后再写入，然后退出。不会在应用运行时写入。',
+    '— --stop    请求已在运行的登录助手退出。',
     '',
     '推荐用 install-watch.ps1 注册当前用户在登录时静默启动的计划任务（无需管理员），',
     '用 uninstall-watch.ps1 移除。',
@@ -114,6 +111,36 @@ function publicReport(report, extra) {
   };
 }
 
+
+function isOfficialUpdaterRunning(appDir) {
+  if (process.platform !== 'win32') return false;
+  try {
+    // Use WMIC rather than powershell.exe so a hidden helper cannot flash a console.
+    const out = execSync('wmic process get Name,ExecutablePath,CommandLine /FORMAT:CSV', {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+      timeout: 15000,
+    });
+    const lines = String(out || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return false;
+    const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
+    const idxName = header.indexOf('name');
+    const idxExe = header.indexOf('executablepath');
+    const idxCmd = header.indexOf('commandline');
+    return lines.slice(1).some((line) => {
+      const cols = line.split(',');
+      return isAntigravityUpdaterProcess({
+        name: idxName >= 0 ? cols[idxName] : '',
+        executablePath: idxExe >= 0 ? cols[idxExe] : '',
+        commandLine: idxCmd >= 0 ? cols.slice(Math.max(idxCmd, 0)).join(',') : '',
+      }, appDir);
+    });
+  } catch {
+    return false;
+  }
+}
+
 function applyOnce(appDir) {
   const unpacked = ensureUnpackedApp({ appDir, dryRun: false });
   const appPath = unpacked.appPath || appRoot(appDir).appPath;
@@ -147,7 +174,7 @@ async function main() {
   const opts = parseArgs(process.argv);
   if (opts.help) {
     printHelp();
-    process.exit(opts.detect || opts.run || opts.daemon || opts.stop ? 0 : 1);
+    process.exit(opts.detect || opts.run || opts.logon || opts.stop ? 0 : 1);
   }
 
   if (opts.stop) {
@@ -171,14 +198,14 @@ async function main() {
     process.exit(0);
   }
 
-  if (opts.daemon) {
+  if (opts.logon) {
     let stop = false;
     const server = await acquireSingleton({
       onStop: () => { stop = true; },
     });
     if (!server) {
-      console.log('daemon-already-running');
-      appendLog('daemon-already-running');
+      console.log('logon-helper-already-running');
+      appendLog('logon-helper-already-running');
       process.exit(0);
     }
     writePidFile();
@@ -189,25 +216,29 @@ async function main() {
     process.on('exit', cleanup);
     process.on('SIGINT', () => { stop = true; });
     process.on('SIGTERM', () => { stop = true; });
-    appendLog('daemon-start');
-    await runDaemon({
+    appendLog('logon-start');
+    const result = await runLogonHelper({
       inspect,
       isRunning: isAntigravityRunning,
+      isUpdater: () => isOfficialUpdaterRunning(appDir),
       apply: () => applyOnce(appDir),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      shouldStop: () => stop,
+      dryRun: opts.dryRun,
       log: (msg) => {
         console.log(msg);
         appendLog(msg);
       },
-      watch: createReattachingWatch(() => watchDirsFor(appDir), {
-        log: (msg) => {
-          console.log(msg);
-          appendLog(msg);
-        },
-      }),
-      shouldStop: () => stop,
-      dryRun: opts.dryRun,
     });
+    appendLog('logon-exit ' + JSON.stringify({
+      startedBusy: result.startedBusy,
+      waited: result.waited,
+      applied: result.applied,
+      timedOut: result.timedOut,
+      action: result.plan && result.plan.action,
+    }));
     cleanup();
+    if (result.timedOut) process.exit(2);
     process.exit(0);
   }
 

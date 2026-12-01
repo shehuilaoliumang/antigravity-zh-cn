@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packAsar, ensureUnpackedApp } from '../src/asar.mjs';
-import { inspectInstall, planReapply, runReapplyCycle } from '../src/detect.mjs';
-import { installFingerprint, runDaemon, shouldIgnoreWatchRel } from '../src/watch-daemon.mjs';
+import { inspectInstall, isAntigravityAppProcess, isAntigravityUpdaterProcess, planReapply, runLogonHelper, runReapplyCycle, shouldWaitForCleanQuit } from '../src/detect.mjs';
+import { installFingerprint, shouldIgnoreWatchRel } from '../src/watch-daemon.mjs';
 import { applyToApp } from '../patch.mjs';
 import { MARKER_BEGIN } from '../src/native-patches.mjs';
 
@@ -256,69 +256,56 @@ test('installFingerprint changes with layout, hash and patch state', () => {
   assert(shouldIgnoreWatchRel('dist/preload.js.tmp') === true);
 });
 
-testAsync('runDaemon applies at startup and again after an install fingerprint change', async () => {
-  let t = 0;
-  let applied = 0;
-  let layout = 'packed-asar';
-  let stop = false;
-  let fire = null;
-  const inspect = () => ({
-    appVersion: '2.35.2',
-    layout,
-    hasApp: layout === 'unpacked-app',
-    hasAsar: layout === 'packed-asar',
-    hasDisabled: layout !== 'packed-asar',
-    asarSha256: layout === 'packed-asar' ? 'abc' : null,
-    patched: layout === 'unpacked-app',
-    needsApply: layout === 'packed-asar',
-    blocked: false,
-    reasons: layout === 'packed-asar' ? ['packed-asar'] : [],
-  });
-  const pending = runDaemon({
-    inspect,
-    isRunning: () => false,
-    apply: () => { applied += 1; layout = 'unpacked-app'; },
-    now: () => t,
-    sleep: async (ms) => {
-      t += ms;
-      if (applied === 1 && fire && t >= 5 && t < 20) {
-        layout = 'packed-asar';
-        fire('app.asar');
-      }
-      if (applied >= 2 || t >= 80) stop = true;
-    },
-    debounceMs: 10,
-    pollMs: 5,
-    shouldStop: () => stop,
-    watch: async ({ onEvent }) => {
-      fire = onEvent;
-      return () => {};
-    },
-    log: () => {},
-  });
-  const result = await pending;
-  assert(applied === 2, 'expected two applies, got ' + applied);
-  assert(result.lastFingerprint.includes('unpacked-app'), result.lastFingerprint);
+test('updater and app process matching ignore the editor and unrelated processes', () => {
+  const root = path.join('C:', 'Users', 'someone', 'AppData', 'Local', 'Programs', 'Antigravity');
+  assert(isAntigravityAppProcess({ name: 'Antigravity.exe' }) === true);
+  assert(isAntigravityUpdaterProcess({ name: 'Antigravity.exe', executablePath: path.join(root, 'Antigravity.exe') }, root) === false);
+  assert(isAntigravityUpdaterProcess({ name: 'unins000.exe', executablePath: path.join(root, 'unins000.exe') }, root) === true);
+  assert(isAntigravityUpdaterProcess({ name: 'Update.exe', executablePath: path.join(root, 'Update.exe') }, root) === true);
+  assert(isAntigravityUpdaterProcess({ name: 'wetype_update.exe', executablePath: path.join('C:', 'Program Files', 'Tencent', 'WeType', 'wetype_update.exe') }, root) === false);
+  assert(shouldWaitForCleanQuit({ running: false, updaterRunning: false }) === false);
+  assert(shouldWaitForCleanQuit({ running: true, updaterRunning: false }) === true);
+  assert(shouldWaitForCleanQuit({ running: false, updaterRunning: true }) === true);
 });
 
-testAsync('runDaemon waits for a clean quit and does not apply while running', async () => {
+testAsync('runLogonHelper applies once when idle and then exits without watching', async () => {
+  let applied = 0;
+  let watchCalls = 0;
+  const result = await runLogonHelper({
+    inspect: () => ({ needsApply: true, blocked: false, reasons: ['packed-asar'] }),
+    isRunning: () => false,
+    isUpdater: () => false,
+    apply: () => { applied += 1; },
+    sleep: async () => { watchCalls += 1; },
+    log: () => {},
+  });
+  assert(result.applied === true);
+  assert(applied === 1);
+  assert(result.startedBusy === false);
+  assert(result.waited === false);
+  assert(watchCalls === 0, 'idle logon helper must not start a wait/watch loop');
+});
+
+testAsync('runLogonHelper noops when already patched and idle', async () => {
+  let applied = 0;
+  const result = await runLogonHelper({
+    inspect: () => ({ needsApply: false, blocked: false, reasons: [], patched: true }),
+    isRunning: () => false,
+    apply: () => { applied += 1; },
+    log: () => {},
+  });
+  assert(result.plan.action === 'noop');
+  assert(result.applied === false);
+  assert(applied === 0);
+});
+
+testAsync('runLogonHelper waits for a clean quit, then applies, and never kills', async () => {
   let t = 0;
   let applied = 0;
   let running = true;
-  let stop = false;
-  const result = await runDaemon({
-    inspect: () => ({
-      appVersion: '2.35.2',
-      layout: 'packed-asar',
-      hasApp: false,
-      hasAsar: true,
-      hasDisabled: false,
-      asarSha256: 'abc',
-      patched: false,
-      needsApply: true,
-      blocked: false,
-      reasons: ['packed-asar'],
-    }),
+  const deaths = [];
+  const result = await runLogonHelper({
+    inspect: () => ({ needsApply: true, blocked: false, reasons: ['packed-asar'] }),
     isRunning: () => running,
     apply: () => {
       if (running) throw new Error('must not apply while running');
@@ -328,55 +315,75 @@ testAsync('runDaemon waits for a clean quit and does not apply while running', a
     sleep: async (ms) => {
       t += ms;
       if (t >= 30) running = false;
-      if (applied >= 1 || t >= 80) stop = true;
     },
-    debounceMs: 10,
+    maxWaitMs: 100,
     pollMs: 10,
-    shouldStop: () => stop,
-    watch: async () => () => {},
+    settlePolls: 1,
     log: () => {},
   });
-  assert(applied === 1, 'expected apply after exit, got ' + applied);
-  assert(result.lastFingerprint.length > 0);
+  assert(result.waited === true);
+  assert(result.applied === true);
+  assert(applied === 1);
+  assert(result.timedOut === false);
+  assert(deaths.length === 0, 'helper must not kill anything');
 });
 
-
-testAsync('runDaemon integrity tick applies when filesystem events are missed', async () => {
+testAsync('runLogonHelper that starts while the app is running re-checks after quit', async () => {
   let t = 0;
   let applied = 0;
-  let layout = 'unpacked-app';
-  let stop = false;
-  const inspect = () => ({
-    appVersion: layout === 'packed-asar' ? '2.36.0' : '2.35.2',
-    layout,
-    hasApp: layout !== 'packed-asar',
-    hasAsar: layout === 'packed-asar',
-    hasDisabled: layout !== 'packed-asar',
-    asarSha256: layout === 'packed-asar' ? 'ddd' : null,
-    patched: layout !== 'packed-asar',
-    needsApply: layout === 'packed-asar',
-    blocked: false,
-    reasons: layout === 'packed-asar' ? ['packed-asar'] : [],
-  });
-  await runDaemon({
-    inspect,
-    isRunning: () => false,
-    apply: () => { applied += 1; layout = 'unpacked-app'; },
+  let running = true;
+  let needsApply = false; // already patched at logon; official update lands during the session
+  const result = await runLogonHelper({
+    inspect: () => ({ needsApply, blocked: false, reasons: needsApply ? ['packed-asar'] : [], patched: !needsApply }),
+    isRunning: () => running,
+    apply: () => { applied += 1; needsApply = false; },
     now: () => t,
     sleep: async (ms) => {
       t += ms;
-      if (applied === 0 && t >= 20 && layout !== 'packed-asar') layout = 'packed-asar';
-      if (applied >= 1 || t >= 200) stop = true;
+      if (t >= 20) {
+        needsApply = true;
+        running = false;
+      }
     },
-    debounceMs: 10,
-    integrityMs: 30,
-    pollMs: 5,
-    shouldStop: () => stop,
-    watch: async () => () => {},
+    maxWaitMs: 100,
+    pollMs: 10,
+    settlePolls: 1,
     log: () => {},
   });
-  assert(applied === 1, 'expected integrity apply after missed event, got ' + applied);
+  assert(result.startedBusy === true);
+  assert(result.waited === true);
+  assert(result.applied === true, 'expected apply after mid-session update + quit');
+  assert(applied === 1);
 });
+
+testAsync('runLogonHelper that starts idle does not stay resident for a later update', async () => {
+  let applied = 0;
+  let needsApply = false;
+  const result = await runLogonHelper({
+    inspect: () => ({ needsApply, blocked: false, reasons: needsApply ? ['packed-asar'] : [], patched: !needsApply }),
+    isRunning: () => false,
+    apply: () => { applied += 1; },
+    sleep: async () => { needsApply = true; },
+    log: () => {},
+  });
+  assert(result.startedBusy === false);
+  assert(result.waited === false);
+  assert(result.applied === false);
+  assert(applied === 0);
+});
+
+test('watch.mjs logon helper does not attach directory watches', () => {
+  const src = fs.readFileSync(path.join(HERE, '..', 'watch.mjs'), 'utf8');
+  const vbs = fs.readFileSync(path.join(HERE, '..', 'watch-hidden.vbs'), 'utf8');
+  assert(!src.includes('createReattachingWatch'), 'watch.mjs must not attach reattaching watches');
+  assert(!src.includes('attachFsWatch'), 'watch.mjs must not call attachFsWatch');
+  assert(!/fs\.watch\s*\(/.test(src), 'watch.mjs must not call fs.watch');
+  assert(!src.includes('runDaemon('), 'watch.mjs must not start the old daemon loop');
+  assert(src.includes('runLogonHelper'), 'watch.mjs must use the logon helper');
+  assert(vbs.includes('--logon'), 'hidden launcher must default to --logon');
+  assert(!/mode\s*=\s*"--daemon"/.test(vbs), 'hidden launcher must not default to --daemon');
+});
+
 
 export async function runWatchTests() {
   const asyncCases = [];

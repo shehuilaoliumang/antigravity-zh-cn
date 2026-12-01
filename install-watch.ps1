@@ -1,7 +1,7 @@
 ﻿# Antigravity Desktop zh-CN patch - register a current-user logon task.
 # No administrator required. Does not modify the Antigravity install directory
-# and does not disable official updates. The task starts a hidden watcher
-# (wscript + node --daemon). There is no 15-minute poll.
+# and does not disable official updates. The task starts a hidden logon-only
+# helper (wscript + node --logon). There is no directory watch and no 15-minute poll.
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -16,9 +16,15 @@ if (-not (Test-Path -LiteralPath $Wscript)) {
     throw 'wscript.exe not found'
 }
 
-# Remove any previous definition, including the old 15-minute poll task.
+# Stop any leftover long-running watcher, then replace the task definition.
+if (Test-Path -LiteralPath $Vbs) {
+    try {
+        Start-Process -FilePath $Wscript -ArgumentList @('//nologo','//B',"`"$Vbs`"","--stop") -WindowStyle Hidden -Wait | Out-Null
+    } catch { }
+}
 $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($existing) {
+    try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch { }
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
 
@@ -48,16 +54,16 @@ if ($cmd -notlike '*wscript.exe' -or $taskArg -notlike '*watch-hidden.vbs*') {
     throw "Scheduled task did not record the hidden launcher: $cmd $taskArg"
 }
 
-# Start the hidden daemon now so a logoff is not required.
+# Start the hidden logon helper now so a logoff is not required.
 try {
     Start-ScheduledTask -TaskName $TaskName
 } catch {
-    throw ("Registered $TaskName but failed to start the watcher: " + $_.Exception.Message)
+    throw ("Registered $TaskName but failed to start the logon helper: " + $_.Exception.Message)
 }
 
 Write-Host "Registered current-user logon task: $TaskName"
-Write-Host "It starts a hidden watcher that checks once at logon and then watches the install directory."
-Write-Host "If an official update wipes the patch, it waits for Antigravity to exit, then re-applies. It never kills processes and does not write while the app is running."
+Write-Host "It starts a hidden helper that checks once at logon. It does not watch the install directory."
+Write-Host "If Antigravity is already running at logon, it waits for a clean quit, then re-applies if needed, and exits. It never kills processes and does not write while the app is running."
 Write-Host "Log: %LOCALAPPDATA%\antigravity-zh-cn\watch.log"
 Write-Host ""
 Write-Host "Disable (keep task definition): Disable-ScheduledTask -TaskName $TaskName"

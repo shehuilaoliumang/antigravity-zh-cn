@@ -1,8 +1,8 @@
-' Hidden launcher for the Antigravity zh-CN watcher.
+Option Explicit
+' Hidden launcher for the Antigravity zh-CN logon helper.
 ' Scheduled tasks that start powershell.exe or node.exe directly can flash a
 ' console even with -WindowStyle Hidden. wscript.exe is a GUI process, and
-' WshShell.Run with window style 0 starts the watcher with no window.
-Option Explicit
+' WshShell.Run with window style 0 starts the helper with no window.
 Dim sh, fso, root, node, localApp, programFiles, cmd, mode, wait, i, arg
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -13,7 +13,7 @@ node = localApp & "\Programs\node-v22.21.0\node.exe"
 If Not fso.FileExists(node) Then
   node = programFiles & "\nodejs\node.exe"
 End If
-mode = "--daemon"
+mode = "--logon"
 wait = True
 For i = 0 To WScript.Arguments.Count - 1
   arg = LCase(WScript.Arguments(i))

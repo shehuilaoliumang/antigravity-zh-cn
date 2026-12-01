@@ -12,6 +12,6 @@
     "status": "node patch.mjs --status",
     "detect": "node watch.mjs --detect",
     "watch": "node watch.mjs --run",
-    "daemon": "node watch.mjs --daemon"
+    "logon": "node watch.mjs --logon"
   }
 }
