@@ -94,4 +94,27 @@ test('apply is idempotent and restore rolls back stubs', () => {
   assert(after['dist/preload.js'].replace(/\s+$/, '\n') === officialPreload, 'preload restore is not official prefix');
 });
 
+test('tray formatter used by 2.39 is translated, tracked, and exactly restored', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-tray-'));
+  const appPath = path.join(tmp, 'resources', 'app');
+  try {
+    copyDir(FIXTURE, appPath);
+    const tray = path.join(appPath, 'dist', 'tray.js');
+    const before = "function formatRunningAgentsLabel(count) {\n    return ((count > 0 ? `${count}` : 'No') +\n        ' agent' +\n        (count === 1 ? '' : 's') +\n        ' running');\n}\nconst unrelated = \" agents running\";\n";
+    fs.writeFileSync(tray, before, 'utf8');
+    const backupDir = path.join(tmp, 'backup');
+    applyToApp({ appPath, dryRun: false, backupDir });
+    const first = fs.readFileSync(tray, 'utf8');
+    assert(first.includes('没有正在运行的智能体') && first.includes('正在运行'));
+    assert(first.includes('const unrelated = " agents running";'));
+    assert(statusOfApp({ appPath }).files.find((f) => f.file === 'dist/tray.js').state === 'patched-v2');
+    applyToApp({ appPath, dryRun: false, backupDir });
+    assert(fs.readFileSync(tray, 'utf8') === first);
+    restoreToApp({ appPath, dryRun: false });
+    assert(fs.readFileSync(tray, 'utf8') === before, 'new tray formatter did not restore exactly');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 export default cases;

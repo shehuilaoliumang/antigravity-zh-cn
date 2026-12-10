@@ -139,6 +139,9 @@ export const TRAY_CHINESE = `            countItem.label =
                     ? \`正在运行 \${count} 个智能体\`
                     : '没有正在运行的智能体';`;
 
+export const TRAY_FORMATTER_ENGLISH = "function formatRunningAgentsLabel(count) {\n    return ((count > 0 ? `${count}` : 'No') +\n        ' agent' +\n        (count === 1 ? '' : 's') +\n        ' running');\n}";
+export const TRAY_FORMATTER_CHINESE = "function formatRunningAgentsLabel(count) {\n    return count > 0 ? `正在运行 ${count} 个智能体` : '没有正在运行的智能体';\n}";
+
 export const MENU_MAP = {
   File: '文件',
   Edit: '编辑',
