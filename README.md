@@ -1,8 +1,8 @@
 # Antigravity Desktop 简体中文补丁（antigravity-zh-cn）
 
-面向 **Google Antigravity Desktop 2.36.0** 的开源简体中文汉化补丁（同样适用于 2.35.2 / 2.35.1：这几个版本除版本号外，界面资源一致）。
+面向 **Google Antigravity Desktop 2.39.0** 的开源简体中文汉化补丁（同时兼容 2.36.0 / 2.35.2 / 2.35.1 等历史版本；未命中的新版本锚点会自动跳过）。
 
-> **开源出处说明**：本项目的基础词库（676 条）与部分基础菜单映射衍生自 [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN)（MIT License），在此基础上针对 2.35.0 重构了防误译隔离引擎、补齐 13 个原生壳层模块与 1591 条新词条，并已适配 2.35.1、2.35.2 与 2.36.0。完整版权与协议声明见下方「出处声明与致谢」、[LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+> **开源出处说明**：本项目的基础词库（676 条）与部分基础菜单映射衍生自 [MIMICTE/Antigravity-zh-CN](https://github.com/MIMICTE/Antigravity-zh-CN)（MIT License），在此基础上针对 2.35.0 重构了防误译隔离引擎、补齐 18 个原生壳层模块与 1720 条新词条，并已适配至 2.39.0（兼容 2.35.1–2.36.0）。完整版权与协议声明见下方「出处声明与致谢」、[LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本仓库只包含词库、运行时引擎和补丁工具，**不包含**任何 Antigravity 原版代码、`app.asar` 或 Electron 二进制。所有路径都在运行时解析（Windows 默认 `%LOCALAPPDATA%\Programs\Antigravity`，也可用 `--app-dir` 指定）。
 
@@ -11,9 +11,9 @@
 ## 覆盖范围
 
 - **Hub 网页界面**（侧边栏、会话/线程、工作区、Git / 分支 / Diff / 拉取请求、SSH / WSL / 远程主机、智能体 / 编排器 / 执行器 / 协作集群、模型与思考深度、权限 / 审批 / 沙箱、MCP / 技能 / 规则 / 工作流、浏览器 / 产物 / 审阅、设置 / 账户 / 快捷键、通知、空状态、相对时间与计数等）：通过向 `dist/preload.js` 追加带标记的 DOM 翻译引擎，在运行时翻译可见 UI 文本。
-- **原生壳层**：应用菜单（含 Docs、连接到 WSL、在本地重新打开等）、托盘与运行中智能体计数、退出确认、更新与错误对话框、IDE 安装向导、WSL 启动闪屏、设备选择、SSH 提示与断线页等。
+- **原生壳层**：应用菜单（含 Docs、连接到 WSL、在本地重新打开等）、托盘与运行中智能体计数、桌面操作智能体托盘菜单、退出确认、更新与错误对话框、IDE 安装向导、WSL 启动闪屏、设备选择、Passkey 通行密钥选择、弹窗连接安全信息、SSH 提示/服务器停止确认/登录回调与断线页等。
 
-当前词库约 **2271** 条精确译文，另有前缀规则、动态正则与核心词（仅用于独立控件）。
+当前词库约 **2396** 条精确译文，另有前缀规则、动态正则与核心词（仅用于独立控件）。
 
 ## 防误译设计
 
@@ -39,7 +39,7 @@
 
 ## 环境要求
 
-- 已安装 Antigravity Desktop 2.36.0、2.35.2 或 2.35.1（Windows 为主；脚本亦可指向解包后的 `resources/app`）
+- 已安装 Antigravity Desktop 2.39.0（亦兼容 2.36.0 / 2.35.2 / 2.35.1，Windows 为主；脚本亦可指向解包后的 `resources/app`）
 - Node.js 18+（无需安装任何 npm 依赖）
 - **写入或回滚前请先正常退出 Antigravity**。若检测到进程仍在运行，工具会拒绝写入，不会强制结束进程
 
@@ -97,7 +97,7 @@ node patch.mjs --restore
 
 若这次更新把安装布局恢复为打包的 `resources/app.asar` 并去掉了 `resources/app`，`--apply` 会先将官方 asar 解包为 `resources/app`，再把该 asar 重命名为 `app.asar.disabled`，然后写入补丁。若新的 `app.asar` 与已有 `app.asar.disabled` 同时存在，会先把旧 disabled 文件改名为 `app.asar.disabled-<版本>-<哈希>`，再解包新的官方 asar；不会删除仅有的官方副本，也不会就地覆盖旧文件。
 
-若版本已不是 2.36.0 / 2.35.2 / 2.35.1，部分原生锚点可能未命中，工具会打印统计并跳过这些项。
+若版本已不是 2.39.0（或兼容的 2.35.1–2.36.0），部分原生锚点可能未命中，工具会打印统计并跳过这些项。
 
 ## 更新后自动重新打补丁
 

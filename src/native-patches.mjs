@@ -126,6 +126,69 @@ export const NATIVE_PATCHES = [
       { id: 'confirm-buttons', from: "buttons: confirm ? ['Yes', 'No'] : ['Cancel']", to: "buttons: confirm ? ['是', '否'] : ['取消']" },
     ],
   },
+  {
+    file: 'dist/webviewPopupSecurity.js',
+    replacements: [
+      { id: 'popup-not-secure', from: "insecure: 'Not secure',", to: "insecure: '不安全'," },
+      { id: 'popup-dangerous', from: "dangerous: '⚠ Not secure',", to: "dangerous: '⚠ 不安全'," },
+      { id: 'conn-not-secure-title', from: "'Your connection to this site is not secure',", to: "'你与此网站的连接不安全'," },
+      { id: 'conn-not-secure-body', from: "'You should not enter any sensitive information on this site (for ' +\n        'example, passwords or credit cards), because it could be stolen by ' +\n        'attackers.',", to: "'请勿在此网站输入任何敏感信息（例如密码或信用卡号），因为这些信息可能会被攻击者窃取。'," },
+      { id: 'conn-secure-title', from: "'Connection is secure',", to: "'连接安全'," },
+      { id: 'conn-secure-body', from: "'Your information (for example, passwords or credit card numbers) is ' +\n            'private when it is sent to this site.',", to: "'你的信息（例如密码或信用卡号）在发送到此网站时会受到私密保护。'," },
+      { id: 'conn-neutral', from: "neutral: ['Connection security information is not available for this page'],", to: "neutral: ['此页面没有可用的连接安全信息']," },
+      { id: 'cert-date-unknown', from: ": 'unknown';", to: ": '未知';" },
+      { id: 'cert-status', from: "lines.push('', state.level === 'secure' ? 'Certificate is valid' : 'Certificate details');", to: "lines.push('', state.level === 'secure' ? '证书有效' : '证书详情');" },
+      { id: 'cert-error', from: 'lines.push(`Error: ${state.certificateError}`);', to: 'lines.push(`错误：${state.certificateError}`);' },
+      { id: 'cert-fields', from: 'lines.push(`Issued to: ${certificate.subjectName}`, `Issued by: ${certificate.issuer}`, `Valid from: ${formatDate(certificate.validFromMs)}`, `Valid until: ${formatDate(certificate.validToMs)}`);', to: 'lines.push(`颁发给：${certificate.subjectName}`, `颁发者：${certificate.issuer}`, `生效时间：${formatDate(certificate.validFromMs)}`, `过期时间：${formatDate(certificate.validToMs)}`);' },
+      { id: 'cert-protocol', from: 'lines.push(`Protocol: ${certificate.protocol}`);', to: 'lines.push(`协议：${certificate.protocol}`);' },
+      { id: 'conn-this-page', from: "message: extractOrigin(state.url) ?? (state.url || 'This page'),", to: "message: extractOrigin(state.url) ?? (state.url || '此页面')," },
+      { id: 'menu-conn-info', from: "label: 'Connection info…',", to: "label: '连接信息…'," },
+      { id: 'dialog-conn-info-title', from: "title: 'Connection info',", to: "title: '连接信息'," },
+      { id: 'dialog-conn-info-ok', from: "buttons: ['OK'],", to: "buttons: ['确定']," },
+    ],
+  },
+  {
+    file: 'dist/computer/desktopTrayController.js',
+    replacements: [
+      { id: 'tray-needs-confirmation', from: "needs_confirmation: 'Needs confirmation',", to: "needs_confirmation: '需要确认'," },
+      { id: 'tray-needs-permission', from: "needs_permission: 'Needs permission',", to: "needs_permission: '需要权限'," },
+      { id: 'tray-in-control', from: "in_control: \"You're in control\",", to: "in_control: '当前由你控制'," },
+      { id: 'tray-working', from: "working: 'Working',", to: "working: '运行中'," },
+      { id: 'tray-agent-fallback', from: "label: sanitizeTrayLabel(a.actor.label) || 'Agent',", to: "label: sanitizeTrayLabel(a.actor.label) || '智能体'," },
+      { id: 'tray-agent-pending', from: "label: 'Agent',", to: "label: '智能体'," },
+      { id: 'tray-review-hub', from: "items.push({ label: 'Review in Hub', click: () => a.review(r) });", to: "items.push({ label: '在控制中心查看', click: () => a.review(r) });" },
+      { id: 'tray-deny-stop', from: "label: r.status === 'needs_confirmation' ? 'Deny && Stop' : 'Stop',", to: "label: r.status === 'needs_confirmation' ? '拒绝并停止' : '停止'," },
+      { id: 'tray-stop-all', from: "label: 'Stop all desktop agents',", to: "label: '停止所有桌面智能体'," },
+    ],
+  },
+  {
+    file: 'dist/webauthn.js',
+    replacements: [
+      { id: 'webauthn-this-site', from: "const rpLabel = details.relyingPartyId || 'this site';", to: "const rpLabel = details.relyingPartyId || '此网站';" },
+      { id: 'webauthn-title', from: "title: 'Choose a Passkey',", to: "title: '选择通行密钥'," },
+      { id: 'webauthn-message', from: 'message: `Sign in to ${rpLabel}`,', to: 'message: `登录到 ${rpLabel}`,' },
+      { id: 'webauthn-detail', from: "detail: 'Select a passkey account to continue:',", to: "detail: '请选择通行密钥账号以继续：'," },
+      { id: 'webauthn-cancel', from: "buttons: [...accountLabels, 'Cancel'],", to: "buttons: [...accountLabels, '取消']," },
+    ],
+  },
+  {
+    file: 'dist/remote/signInCallback.js',
+    replacements: [
+      { id: 'signin-success', from: "const SIGNED_IN = page('You have successfully authenticated.', 'You can close this tab and return to Antigravity.');", to: "const SIGNED_IN = page('身份验证成功。', '你可以关闭此标签页并返回 Antigravity。');" },
+      { id: 'signin-unreachable', from: "return page(\"Sign-in didn't finish\", `Antigravity couldn't reach ${host} to finish signing in. ` +\n        'Sign in again from Antigravity.');", to: "return page('登录未完成', `Antigravity 无法连接到 ${host} 以完成登录。` +\n        '请从 Antigravity 重新登录。');" },
+    ],
+  },
+  {
+    file: 'dist/remote/remoteManager.js',
+    replacements: [
+      { id: 'ssh-config-title', from: "title: 'Choose another SSH config file',", to: "title: '选择其他 SSH 配置文件'," },
+      { id: 'ssh-config-buttons', from: "buttons: ['Choose Another File…', 'Cancel'],", to: "buttons: ['选择其他文件…', '取消']," },
+      { id: 'ssh-stop-buttons', from: "buttons: ['Stop Server', 'Cancel'],", to: "buttons: ['停止服务器', '取消']," },
+      { id: 'ssh-stop-title', from: "title: 'Stop SSH server',", to: "title: '停止 SSH 服务器'," },
+      { id: 'ssh-stop-message', from: 'message: `Stop the Antigravity server on ${entry.label}?`,', to: 'message: `要停止 ${entry.label} 上的 Antigravity 服务器吗？`,' },
+      { id: 'ssh-stop-detail', from: "detail: 'Agents running on this host will stop and its window will close. ' +\n                        'The server starts again the next time you connect.',", to: "detail: '在此主机上运行的智能体将停止，对应窗口也会关闭。' +\n                        '下次连接时服务器会自动重新启动。'," },
+    ],
+  },
 ];
 
 export const TRAY_ENGLISH = `            countItem.label =
