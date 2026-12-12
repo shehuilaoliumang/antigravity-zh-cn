@@ -221,6 +221,7 @@ export async function runLogonHelper(options) {
     inspect,
     isRunning,
     isUpdater = () => false,
+    probeProcesses = () => isRunning?.() || isUpdater(),
     apply,
     sleep = async () => {},
     now = () => Date.now(),
@@ -232,24 +233,41 @@ export async function runLogonHelper(options) {
     shouldStop = () => false,
   } = options;
 
-  const busy = () => !!(isRunning && isRunning()) || !!(isUpdater && isUpdater());
-  const startedBusy = busy();
+  const probe = () => {
+    try {
+      const value = probeProcesses();
+      return typeof value === 'boolean' ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const initial = probe();
   const result = {
-    startedBusy,
+    startedBusy: initial === true,
     waited: false,
     applied: false,
     timedOut: false,
+    probeUnknown: false,
     report: null,
     plan: null,
   };
+  const skipUnknown = () => {
+    result.probeUnknown = true;
+    result.plan = { action: 'skip', reason: 'process-state-unknown' };
+    log('process-state-unknown; not writing');
+    return result;
+  };
+  if (initial === null) return skipUnknown();
 
-  if (startedBusy) {
+  if (result.startedBusy) {
     log('waiting-for-clean-quit');
     result.waited = true;
     const deadline = now() + maxWaitMs;
     let idleHits = 0;
     while (!shouldStop()) {
-      if (!busy()) {
+      const current = probe();
+      if (current === null) return skipUnknown();
+      if (current === false) {
         idleHits += 1;
         if (idleHits >= settlePolls) break;
       } else {
@@ -269,32 +287,25 @@ export async function runLogonHelper(options) {
     log('process-exited');
   }
 
-  if (busy()) {
-    log('busy-after-check; not writing');
-    result.report = inspect();
-    result.plan = planReapply(result.report, { running: true, dryRun });
-    return result;
-  }
-
   const report = inspect();
-  const plan = planReapply(report, { running: busy(), dryRun });
   result.report = report;
+  const plan = planReapply(report, { dryRun });
   result.plan = plan;
-
-  if (plan.action === 'noop' || plan.action === 'blocked' || plan.action === 'would-wait' || plan.action === 'would-apply') {
+  if (plan.action !== 'apply' && plan.action !== 'would-apply') {
     log(plan.action + (plan.reason ? ':' + plan.reason : ''));
     return result;
   }
-  if (plan.action === 'wait-then-apply') {
-    log('became-busy; not writing');
+
+  // Inspecting or hashing the installation can take time; recheck just before writing.
+  const current = probe();
+  if (current === null) return skipUnknown();
+  if (current || shouldStop()) {
+    if (current) result.plan = planReapply(report, { running: true, dryRun });
+    log(current ? 'busy-before-apply; not writing' : 'logon-stop');
     return result;
   }
   if (dryRun) {
     log('would-apply:' + plan.reason);
-    return result;
-  }
-  if (busy()) {
-    log('busy-before-apply; not writing');
     return result;
   }
   log('applying:' + plan.reason);

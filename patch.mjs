@@ -20,6 +20,8 @@ import {
   NATIVE_PATCHES,
   TRAY_ENGLISH,
   TRAY_CHINESE,
+  TRAY_FORMATTER_ENGLISH,
+  TRAY_FORMATTER_CHINESE,
   MENU_MAP,
   MARKER_BEGIN,
   MARKER_END,
@@ -266,13 +268,10 @@ function restoreNativeReplacements(text, replacements) {
 
 function patchTray(text, mode) {
   let out = toLf(text);
-  const en = toLf(TRAY_ENGLISH);
-  const zh = toLf(TRAY_CHINESE);
-  if (mode === 'apply') {
-    if (out.includes(en)) out = out.replace(en, zh);
-    return out;
+  for (const [english, chinese] of [[TRAY_ENGLISH, TRAY_CHINESE], [TRAY_FORMATTER_ENGLISH, TRAY_FORMATTER_CHINESE]]) {
+    const [from, to] = mode === 'apply' ? [english, chinese] : [chinese, english];
+    out = out.replace(toLf(from), () => toLf(to));
   }
-  if (out.includes(zh)) out = out.replace(zh, en);
   return out;
 }
 

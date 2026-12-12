@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packAsar, ensureUnpackedApp } from '../src/asar.mjs';
 import { inspectInstall, isAntigravityAppProcess, isAntigravityUpdaterProcess, planReapply, runLogonHelper, runReapplyCycle, shouldWaitForCleanQuit } from '../src/detect.mjs';
+import { probeWindowsProcesses } from '../src/windows-processes.mjs';
 import { installFingerprint, shouldIgnoreWatchRel } from '../src/watch-daemon.mjs';
 import { applyToApp } from '../patch.mjs';
 import { MARKER_BEGIN } from '../src/native-patches.mjs';
@@ -370,6 +371,117 @@ testAsync('runLogonHelper that starts idle does not stay resident for a later up
   assert(result.waited === false);
   assert(result.applied === false);
   assert(applied === 0);
+});
+
+
+const windowsRoot = String.raw`C:\Windows`;
+const appRootWin = String.raw`C:\程序,目录\Antigravity`;
+const winRow = (Name, ExecutablePath = null, CommandLine = null) => ({ Name, ExecutablePath, CommandLine });
+const cimJson = (processes) => JSON.stringify({ processes });
+const probeCim = (run) => probeWindowsProcesses(appRootWin, { systemRoot: windowsRoot, run });
+
+test('Windows process probe invokes CIM directly, hidden, with a timeout', () => {
+  let called = false;
+  const clear = probeCim((exe, args, options) => {
+    called = true;
+    if (exe !== windowsRoot + String.raw`\System32\WindowsPowerShell\v1.0\powershell.exe` ||
+        !args.includes('-NoProfile') || !args.includes('-NonInteractive') ||
+        !args.at(-1).includes('Get-CimInstance') || !args.at(-1).includes('ConvertTo-Json') ||
+        options.windowsHide !== true || options.timeout !== 15000 || options.encoding !== 'utf8') {
+      throw new Error('unexpected launcher');
+    }
+    return cimJson([]);
+  });
+  assert(called && clear === false);
+});
+
+test('Windows process probe detects application, branded updater, and generic updater by Unicode path', () => {
+  for (const row of [
+    winRow('Antigravity.exe'),
+    winRow('Antigravity Setup.exe'),
+    winRow('Update.exe', appRootWin + String.raw`\Update.exe`),
+    winRow('squirrel.exe', null, '"' + appRootWin + String.raw`\Update.exe` + '" --silent'),
+  ]) {
+    assert(probeCim(() => '\uFEFF' + cimJson([row])) === true, row.Name);
+  }
+  assert(probeCim(() => cimJson([
+    winRow('System'),
+    winRow('Update.exe', String.raw`C:\OtherApp\Update.exe`),
+  ])) === false, 'unrelated processes must not block the helper');
+});
+
+test('CIM command failure, timeout, incomplete and ambiguous snapshots are unknown', () => {
+  for (const bad of ['', 'not json', '{}', '{"processes":null}', cimJson([{ Name: 'Update.exe' }]),
+    cimJson([winRow('Update.exe')])]) {
+    assert(probeCim(() => bad) === null, 'bad or ambiguous snapshot must not be clear');
+  }
+  for (const code of ['ENOENT', 'ETIMEDOUT']) {
+    assert(probeCim(() => { throw Object.assign(new Error('failure'), { code }); }) === null);
+  }
+});
+
+const needsPatch = () => ({ needsApply: true, blocked: false, reasons: ['packed-asar'] });
+
+testAsync('an unknown probe never applies, including during wait or immediately before writing', async () => {
+  for (const readings of [
+    [null],
+    [false, null],
+    [true, null],
+    [true, false, null],
+    [true, false, false, null],
+  ]) {
+    const logs = [];
+    let applied = 0;
+    const result = await runLogonHelper({
+      inspect: needsPatch,
+      probeProcesses: () => readings.shift(),
+      apply: () => { applied += 1; },
+      log: (msg) => logs.push(msg),
+    });
+    assert(applied === 0 && result.applied === false && result.probeUnknown === true);
+    assert(result.plan.reason === 'process-state-unknown');
+    assert(logs.includes('process-state-unknown; not writing'));
+  }
+});
+
+testAsync('CIM-backed logon waits for official updater to exit and then applies once', async () => {
+  let t = 0;
+  let applied = 0;
+  const result = await runLogonHelper({
+    inspect: needsPatch,
+    probeProcesses: () => probeCim(() => cimJson(t < 20 ? [winRow('Antigravity Setup.exe')] : [])),
+    apply: () => { applied += 1; },
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+    maxWaitMs: 100,
+    pollMs: 10,
+  });
+  assert(result.waited && result.applied && !result.probeUnknown && applied === 1);
+  assert(t >= 30, 'require two clear checks while waiting and one final check');
+});
+
+testAsync('CIM-backed logon times out without writing if official updater stays active', async () => {
+  let t = 0;
+  const result = await runLogonHelper({
+    inspect: needsPatch,
+    probeProcesses: () => probeCim(() => cimJson([winRow('Antigravity Setup.exe')])),
+    apply: () => { throw new Error('must not write while updater is running'); },
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+    maxWaitMs: 20,
+    pollMs: 10,
+  });
+  assert(result.waited && result.timedOut && !result.applied);
+});
+
+testAsync('CIM-backed logon skips a write if a process starts during installation inspection', async () => {
+  const reads = [[], [winRow('Antigravity Setup.exe')]];
+  const result = await runLogonHelper({
+    inspect: needsPatch,
+    probeProcesses: () => probeCim(() => cimJson(reads.shift())),
+    apply: () => { throw new Error('must not write when updater starts'); },
+  });
+  assert(!result.applied && result.plan.action === 'wait-then-apply');
 });
 
 test('watch.mjs logon helper does not attach directory watches', () => {

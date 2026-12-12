@@ -10,7 +10,6 @@
  *
  * This tool never kills Antigravity processes and never disables official updates.
  */
-import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 import { resolveAppDir, isAntigravityRunning, applyToApp, appRoot } from './patch.mjs';
 import { ensureUnpackedApp } from './src/asar.mjs';
-import { inspectInstall, isAntigravityUpdaterProcess, runLogonHelper, runReapplyCycle } from './src/detect.mjs';
+import { probeWindowsProcesses } from './src/windows-processes.mjs';
+import { inspectInstall, runLogonHelper, runReapplyCycle } from './src/detect.mjs';
 import {
   acquireSingleton,
   requestStop,
@@ -112,35 +112,6 @@ function publicReport(report, extra) {
 }
 
 
-function isOfficialUpdaterRunning(appDir) {
-  if (process.platform !== 'win32') return false;
-  try {
-    // Use WMIC rather than powershell.exe so a hidden helper cannot flash a console.
-    const out = execSync('wmic process get Name,ExecutablePath,CommandLine /FORMAT:CSV', {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 15000,
-    });
-    const lines = String(out || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) return false;
-    const header = lines[0].split(',').map((h) => h.trim().toLowerCase());
-    const idxName = header.indexOf('name');
-    const idxExe = header.indexOf('executablepath');
-    const idxCmd = header.indexOf('commandline');
-    return lines.slice(1).some((line) => {
-      const cols = line.split(',');
-      return isAntigravityUpdaterProcess({
-        name: idxName >= 0 ? cols[idxName] : '',
-        executablePath: idxExe >= 0 ? cols[idxExe] : '',
-        commandLine: idxCmd >= 0 ? cols.slice(Math.max(idxCmd, 0)).join(',') : '',
-      }, appDir);
-    });
-  } catch {
-    return false;
-  }
-}
-
 function applyOnce(appDir) {
   const unpacked = ensureUnpackedApp({ appDir, dryRun: false });
   const appPath = unpacked.appPath || appRoot(appDir).appPath;
@@ -219,8 +190,7 @@ async function main() {
     appendLog('logon-start');
     const result = await runLogonHelper({
       inspect,
-      isRunning: isAntigravityRunning,
-      isUpdater: () => isOfficialUpdaterRunning(appDir),
+      probeProcesses: () => process.platform === 'win32' ? probeWindowsProcesses(appDir) : isAntigravityRunning(),
       apply: () => applyOnce(appDir),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       shouldStop: () => stop,
@@ -235,6 +205,7 @@ async function main() {
       waited: result.waited,
       applied: result.applied,
       timedOut: result.timedOut,
+      probeUnknown: result.probeUnknown,
       action: result.plan && result.plan.action,
     }));
     cleanup();
